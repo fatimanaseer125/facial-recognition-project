@@ -4,20 +4,16 @@ from pathlib import Path
 
 import pandas as pd
 from PIL import Image
-
 import torch
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, Sampler
 from torchvision import transforms
 
 
-# Project paths
 PROJECT_PATH = Path(__file__).resolve().parent.parent
-
 CSV_PATH = PROJECT_PATH / "data" / "processed" / "identity_splits.csv"
 DATASET_PATH = PROJECT_PATH / "data" / "raw" / "lfw"
 
 
-# Image preprocessing
 transform = transforms.Compose([
     transforms.Resize((224, 224)),
     transforms.ToTensor(),
@@ -32,92 +28,103 @@ class TripletDataset(Dataset):
 
     def __init__(self, split="Train"):
 
-        # Read identity split information
         df = pd.read_csv(CSV_PATH)
-
-        # Select requested split
         df = df[df["Split"] == split]
 
-        # Store images of each person
+        self.images = []
+        self.labels = []
         self.people = {}
-        self.all_images = []
 
-        for person in df["Person"]:
+        for person in df["Person"].unique():
 
-            person_folder = DATASET_PATH / person
+            paths = list((DATASET_PATH / person).glob("*.jpg"))
 
-            images = list(person_folder.glob("*.jpg"))
+            if len(paths) < 2:
+                continue
 
-            if len(images) >= 2:
+            label = len(self.people)
+            self.people[label] = []
 
-                self.people[person] = images
+            for path in paths:
+                index = len(self.images)
+                self.images.append(path)
+                self.labels.append(label)
+                self.people[label].append(index)
 
-                for image in images:
-                    self.all_images.append((person, image))
+        self.labels = torch.tensor(self.labels, dtype=torch.long)
 
-        self.identities = list(self.people.keys())
-
-        if len(self.identities) < 2:
+        if len(self.people) < 2:
             raise ValueError("Not enough identities found!")
 
-        print(f"{split} identities:", len(self.identities))
-        print(f"{split} images:", len(self.all_images))
+        print("Identities:", len(self.people))
+        print("Images:", len(self.images))
 
     def __len__(self):
-        return len(self.all_images)
+        return len(self.images)
 
     def __getitem__(self, index):
 
-        # Select anchor image
-        person, anchor_path = self.all_images[index]
+        with Image.open(self.images[index]) as image:
+            image = transform(image.convert("RGB"))
 
-        # Select positive image from same person
-        positive_path = random.choice(self.people[person])
+        return image, self.labels[index]
 
-        while positive_path == anchor_path:
-            positive_path = random.choice(self.people[person])
 
-        # Select negative image from another person
-        negative_person = random.choice(self.identities)
+class IdentityBatchSampler(Sampler):
 
-        while negative_person == person:
-            negative_person = random.choice(self.identities)
+    def __init__(self, dataset, identities_per_batch=8,
+                 images_per_identity=2):
 
-        negative_path = random.choice(
-            self.people[negative_person]
+        self.people = {
+            label: images
+            for label, images in dataset.people.items()
+            if len(images) >= images_per_identity
+        }
+
+        self.p = identities_per_batch
+        self.k = images_per_identity
+
+        if len(self.people) < self.p:
+            raise ValueError("Not enough identities for batch.")
+
+        self.batch_count = max(
+            1, len(dataset) // (self.p * self.k)
         )
 
-        # Load images
-        anchor = Image.open(anchor_path).convert("RGB")
-        positive = Image.open(positive_path).convert("RGB")
-        negative = Image.open(negative_path).convert("RGB")
+    def __len__(self):
+        return self.batch_count
 
-        # Apply transformations
-        anchor = transform(anchor)
-        positive = transform(positive)
-        negative = transform(negative)
+    def __iter__(self):
 
-        return anchor, positive, negative
+        labels = list(self.people.keys())
+
+        for _ in range(self.batch_count):
+
+            selected = random.sample(labels, self.p)
+            batch = []
+
+            for label in selected:
+                batch.extend(
+                    random.sample(self.people[label], self.k)
+                )
+
+            yield batch
 
 
-# Create training dataset
 if __name__ == "__main__":
 
-    dataset = TripletDataset(split="Train")
+    dataset = TripletDataset("Train")
 
-    loader = DataLoader(
+    sampler = IdentityBatchSampler(dataset, 8, 2)
+
+    loader = torch.utils.data.DataLoader(
         dataset,
-        batch_size=16,
-        shuffle=True
+        batch_sampler=sampler
     )
 
-    # Get one batch
-    anchor, positive, negative = next(iter(loader))
+    images, labels = next(iter(loader))
 
-    print("\n===== TRIPLET DATASET TEST =====")
-
-    print("Anchor shape:", anchor.shape)
-    print("Positive shape:", positive.shape)
-    print("Negative shape:", negative.shape)
-
-    print("\nTriplet Dataset working successfully!")
+    print("Image shape:", images.shape)
+    print("Label shape:", labels.shape)
+    print("Identities:", len(torch.unique(labels)))
+    print("Dataset working successfully!")
