@@ -17,8 +17,8 @@ df = pd.read_csv(csv_path)
 
 print("===== DATASET PREPARATION =====")
 
-# Select identities having at least 5 images
-df = df[df["Image_Count"] >= 5].copy()
+# Triplet training needs at least two images per identity.
+df = df[df["Image_Count"] >= 2].copy()
 
 print("Identities selected:", len(df))
 
@@ -36,8 +36,8 @@ df["Image_Count"] = df["Person"].apply(
     lambda person: len(list((dataset_path / person).glob("*.jpg")))
 )
 
-# Remove identities with fewer than 5 actual images
-df = df[df["Image_Count"] >= 5].copy()
+# Keep only identities that can form a positive pair.
+df = df[df["Image_Count"] >= 2].copy()
 
 # Shuffle identities reproducibly
 identities = df["Person"].tolist()

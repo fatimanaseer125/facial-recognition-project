@@ -17,11 +17,9 @@ normalize = v2.Compose([v2.ToDtype(torch.float32, scale=True), v2.Normalize([0.5
 
 def people_in_split(split):
     table = pd.read_csv(ROOT / "data" / "processed" / "identity_splits.csv")
-    if split != "Train":
-        return sorted(table[table["Split"] == split]["Person"])
-    # Train also uses people with 2-4 images. Validation and Test people are never included.
-    held_out = set(table[table["Split"] != "Train"]["Person"])
-    return sorted(p.name for p in lfw_folder().iterdir() if p.is_dir() and p.name not in held_out)
+    if split not in {"Train", "Validation", "Test"}:
+        raise ValueError(f"Unknown split {split!r}; expected Train, Validation, or Test")
+    return sorted(table.loc[table["Split"] == split, "Person"].tolist())
 
 
 class FaceDataset(Dataset):
@@ -40,6 +38,8 @@ class FaceDataset(Dataset):
             for path in paths:
                 faces.append(torch.from_numpy(load_lfw_face(path)).permute(2, 0, 1))
                 labels.append(label)
+        if not faces:
+            raise ValueError(f"No identities with at least two images found in {split} split")
         self.faces = torch.stack(faces)
         self.labels = torch.tensor(labels)
         print(f"{split}: {len(self.people)} people, {len(faces)} images")
@@ -77,20 +77,29 @@ class TripletDataset(Dataset):
 class IdentityBatchSampler(Sampler):
     """Each batch has P people with K images each, so mining always finds positives."""
 
-    def __init__(self, dataset, p=16, k=4):
+    def __init__(self, dataset, p=16, k=4, seed=42):
         self.people, self.p, self.k = dataset.people, p, k
-        self.batches = len(dataset) // (p * k)
+        if p < 2 or k < 2:
+            raise ValueError("P and K must both be at least 2")
+        if len(self.people) < p:
+            raise ValueError(f"P={p} identities requested, but Train contains only {len(self.people)}")
+        self.batches = max(1, len(dataset) // (p * k))
+        self.seed = seed
 
     def __len__(self):
         return self.batches
 
     def __iter__(self):
+        rng = random.Random(self.seed + getattr(self, "epoch", 0))
         for _ in range(self.batches):
             batch = []
-            for label in random.sample(list(self.people), self.p):
+            for label in rng.sample(list(self.people), self.p):
                 images = self.people[label]
                 if len(images) >= self.k:
-                    batch += random.sample(images, self.k)
+                    batch += rng.sample(images, self.k)
                 else:   # too few images: repeat some, augmentation makes them differ
-                    batch += images + random.choices(images, k=self.k - len(images))
+                    batch += images + rng.choices(images, k=self.k - len(images))
             yield batch
+
+    def set_epoch(self, epoch):
+        self.epoch = epoch
