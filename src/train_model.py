@@ -91,6 +91,7 @@ def main():
     args = parser.parse_args()
     if args.epochs < 1:
         parser.error("--epochs must be at least 1")
+    warmup_epochs = min(WARMUP, args.epochs // 8)
     RESULTS.mkdir(parents=True, exist_ok=True)
     CHECKPOINTS.mkdir(parents=True, exist_ok=True)
 
@@ -102,6 +103,8 @@ def main():
     criterion = TripletLoss(MARGIN)
 
     histories, summary = {}, []
+    best_overall_auc = -1.0
+    best_overall_checkpoint = None
     for method in args.methods:
         random.seed(42)
         torch.manual_seed(42)
@@ -114,7 +117,7 @@ def main():
         for epoch in range(1, args.epochs + 1):
             train_loader.batch_sampler.set_epoch(epoch)
             start = time.time()
-            current = "semi-hard" if method == "hard" and epoch <= WARMUP else method
+            current = "semi-hard" if method == "hard" and epoch <= warmup_epochs else method
             model.train()
             total = 0
             for images, labels in train_loader:
@@ -134,10 +137,16 @@ def main():
             checkpoint = {"model_state_dict": model.state_dict(), "embedding_size": EMBEDDING_SIZE,
                           "image_size": IMAGE_SIZE, "crop_margin": CROP_MARGIN, "mean": [0.5] * 3,
                           "std": [0.5] * 3, "threshold": threshold, "mining_method": method,
-                          "epoch": epoch, "val_auc": auc}
+                          "epoch": epoch, "val_auc": auc, "val_balanced_accuracy": accuracy,
+                          "margin": MARGIN, "identities_per_batch": P,
+                          "images_per_identity": K, "learning_rate": LEARNING_RATE,
+                          "hard_warmup_epochs": warmup_epochs, "epochs_requested": args.epochs}
             if auc > best_auc:
                 best_auc = auc
                 best_checkpoint = copy.deepcopy(checkpoint)
+            if auc > best_overall_auc:
+                best_overall_auc = auc
+                best_overall_checkpoint = copy.deepcopy(checkpoint)
 
         histories[method] = pd.DataFrame(history)
         histories[method].to_csv(RESULTS / f"{method}_training_history.csv", index=False)
@@ -146,9 +155,8 @@ def main():
 
     summary_df = pd.DataFrame(summary).sort_values("val_auc", ascending=False)
     summary_df.to_csv(RESULTS / "mining_comparison_summary.csv", index=False)
-    if not summary_df.empty:
-        winner = summary_df.iloc[0]["method"]
-        torch.save(torch.load(CHECKPOINTS / f"{winner}_best_model.pth", map_location="cpu", weights_only=False), MODELS / "best_model.pth")
+    if best_overall_checkpoint is not None:
+        torch.save(best_overall_checkpoint, MODELS / "best_model.pth")
     figure, axes = plt.subplots(1, 3, figsize=(16, 4))
     for axis, key in zip(axes, ["train_loss", "val_loss", "val_auc"]):
         for method, history in histories.items():
@@ -159,10 +167,12 @@ def main():
     figure.tight_layout()
     figure.savefig(RESULTS / "mining_comparison.png", dpi=150)
     config = {"P": P, "K": K, "epochs": args.epochs, "learning_rate": LEARNING_RATE,
-              "margin": MARGIN, "embedding_size": EMBEDDING_SIZE, "hard_warmup_epochs": WARMUP,
+              "margin": MARGIN, "embedding_size": EMBEDDING_SIZE, "hard_warmup_epochs": warmup_epochs,
               "image_size": IMAGE_SIZE, "crop_margin": CROP_MARGIN,
               "normalization_mean": [0.5] * 3, "normalization_std": [0.5] * 3,
-              "selection_metric": "validation ROC AUC", "methods": args.methods, "device": DEVICE}
+              "selection_metric": "validation ROC AUC", "methods": args.methods, "device": DEVICE,
+              "validation_pairs": 3000, "validation_triplets": len(triplet_loader.dataset),
+              "train_identities": len(train_set.people), "validation_identities": len(val_set.people)}
     (RESULTS / "training_config.json").write_text(json.dumps(config, indent=2))
 
 
