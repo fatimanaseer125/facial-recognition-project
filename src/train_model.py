@@ -31,8 +31,13 @@ RESULTS = ROOT / "results" / "mining_comparison"
 CHECKPOINTS = ROOT / "models" / "mining_comparison"
 
 
-def mine_triplets(embeddings, labels, method):
-    """For every anchor-positive pair in the batch, choose one negative."""
+def mine_triplets(embeddings, labels, method, margin=MARGIN):
+    """Mine valid triplets from one identity-balanced batch.
+
+    Semi-hard negatives satisfy d(a,p) < d(a,n) < d(a,p) + margin.
+    Easy negatives satisfy d(a,n) >= d(a,p) + margin. Pairs without a
+    negative of the requested type are omitted.
+    """
     with torch.no_grad():
         distances = torch.cdist(embeddings, embeddings)
         same = labels[:, None] == labels[None, :]
@@ -41,15 +46,20 @@ def mine_triplets(embeddings, labels, method):
         d_an = distances[anchors]
         negative = ~same[anchors]
         inf = float("inf")
-        if method == "easy":       # farthest negative
-            chosen = d_an.masked_fill(~negative, -inf).argmax(1)
-        elif method == "hard":     # closest negative
+        if method == "easy":
+            eligible = negative & (d_an >= d_ap + margin)
+            valid = eligible.any(dim=1)
+            anchors, positives = anchors[valid], positives[valid]
+            chosen = d_an[valid].masked_fill(~eligible[valid], -inf).argmax(1)
+        elif method == "semi-hard":
+            eligible = negative & (d_an > d_ap) & (d_an < d_ap + margin)
+            valid = eligible.any(dim=1)
+            anchors, positives = anchors[valid], positives[valid]
+            chosen = d_an[valid].masked_fill(~eligible[valid], inf).argmin(1)
+        elif method == "hard":
             chosen = d_an.masked_fill(~negative, inf).argmin(1)
-        else:                      # semi-hard: closest one that is still farther than the positive
-            farther = negative & (d_an > d_ap)
-            chosen = d_an.masked_fill(~farther, inf).argmin(1)
-            none = ~farther.any(1)
-            chosen[none] = d_an[none].masked_fill(~negative[none], -inf).argmax(1)
+        else:
+            raise ValueError(f"Unknown mining method: {method}")
     return embeddings[anchors], embeddings[positives], embeddings[chosen]
 
 
@@ -120,24 +130,44 @@ def main():
             current = "semi-hard" if method == "hard" and epoch <= warmup_epochs else method
             model.train()
             total = 0
+            active_batches = 0
+            skipped_batches = 0
+            mined_triplets = 0
             for images, labels in train_loader:
                 embeddings = model(images.to(DEVICE))
-                loss = criterion(*mine_triplets(embeddings, labels.to(DEVICE), current))
+                triplets = mine_triplets(embeddings, labels.to(DEVICE), current, MARGIN)
+                if triplets[0].shape[0] == 0:
+                    skipped_batches += 1
+                    continue
+                loss = criterion(*triplets)
                 optimizer.zero_grad()
                 loss.backward()
                 optimizer.step()
                 total += loss.item()
+                active_batches += 1
+                mined_triplets += triplets[0].shape[0]
+            if active_batches == 0:
+                raise RuntimeError(
+                    f"{method} mining found no usable triplets in epoch {epoch}. "
+                    "Check the batch composition or use a larger margin."
+                )
             scheduler.step()
             val_loss, auc, accuracy, threshold = validate(model, val_set, triplet_loader, pairs, criterion)
-            history.append({"epoch": epoch, "train_loss": total / len(train_loader),
-                            "val_loss": val_loss, "val_auc": auc, "val_accuracy": accuracy})
+            val_loss, auc, accuracy, threshold = map(float, (val_loss, auc, accuracy, threshold))
+            history.append({"epoch": epoch, "train_loss": total / active_batches,
+                            "val_loss": val_loss, "val_auc": auc, "val_accuracy": accuracy,
+                            "val_threshold": threshold, "mined_triplets": mined_triplets,
+                            "skipped_batches": skipped_batches})
             print(f"{method} {epoch}/{args.epochs} train {history[-1]['train_loss']:.4f} "
-                  f"val {val_loss:.4f} AUC {auc:.4f} acc {accuracy:.4f} ({time.time() - start:.0f}s)", flush=True)
+                  f"val {val_loss:.4f} AUC {auc:.4f} acc {accuracy:.4f} "
+                  f"triplets {mined_triplets} skipped {skipped_batches} "
+                  f"({time.time() - start:.0f}s)", flush=True)
 
             checkpoint = {"model_state_dict": model.state_dict(), "embedding_size": EMBEDDING_SIZE,
                           "image_size": IMAGE_SIZE, "crop_margin": CROP_MARGIN, "mean": [0.5] * 3,
                           "std": [0.5] * 3, "threshold": threshold, "mining_method": method,
                           "epoch": epoch, "val_auc": auc, "val_balanced_accuracy": accuracy,
+                          "threshold": threshold,
                           "margin": MARGIN, "identities_per_batch": P,
                           "images_per_identity": K, "learning_rate": LEARNING_RATE,
                           "hard_warmup_epochs": warmup_epochs, "epochs_requested": args.epochs}
@@ -166,13 +196,17 @@ def main():
         axis.legend()
     figure.tight_layout()
     figure.savefig(RESULTS / "mining_comparison.png", dpi=150)
+    selected = summary_df.iloc[0].to_dict()
     config = {"P": P, "K": K, "epochs": args.epochs, "learning_rate": LEARNING_RATE,
               "margin": MARGIN, "embedding_size": EMBEDDING_SIZE, "hard_warmup_epochs": warmup_epochs,
               "image_size": IMAGE_SIZE, "crop_margin": CROP_MARGIN,
               "normalization_mean": [0.5] * 3, "normalization_std": [0.5] * 3,
               "selection_metric": "validation ROC AUC", "methods": args.methods, "device": DEVICE,
               "validation_pairs": 3000, "validation_triplets": len(triplet_loader.dataset),
-              "train_identities": len(train_set.people), "validation_identities": len(val_set.people)}
+              "train_identities": len(train_set.people), "validation_identities": len(val_set.people),
+              "selected_method": selected["method"], "selected_epoch": int(selected["epoch"]),
+              "selected_validation_auc": float(selected["val_auc"]),
+              "selected_threshold": float(selected["val_threshold"])}
     (RESULTS / "training_config.json").write_text(json.dumps(config, indent=2))
 
 

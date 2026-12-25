@@ -1,54 +1,39 @@
-# Training checklist
+# Corrected training run
 
-This guide covers the project through model training. It does not claim that training has completed.
+The earlier training archive has 40 epochs for all three miners, but its semi-hard method did not apply the upper margin bound. Keep it as an old run only. The code is corrected; run this guide to get the final Part A/B comparison.
 
 ## Why these settings
 
-- **Exploration:** the local LFW copy has 5,749 identities and 13,233 valid images. Images are all 250×250 RGB; identities range from 1 to 530 images, so the raw set is strongly imbalanced. The image-count and size plots are `results/top_identities.png`, `results/image_distribution.png`, and `results/image_sizes.png`.
-- **Triplets:** each identity needs at least two images. `prepare_dataset.py` now puts every eligible identity into one fixed 70/15/15 train/validation/test split. The test identities stay out of training and validation.
-- **Current split:** 1,176 train identities / 6,702 images; 252 validation / 1,360 images; 252 test / 1,102 images. These counts come from the checked local dataset and are saved in `data/processed/dataset_split_summary.csv`.
-- **Embedding size: 128.** This is a compact vector for the project’s scratch-built CNN: small enough to save and compare efficiently, with enough dimensions to represent identity variation. Treat it as a baseline choice, not a measured optimum.
-- **Triplet margin: 0.2.** With L2-normalized embeddings, this asks the negative to be at least 0.2 farther from the anchor than the positive. It is a conservative starting point after the earlier hard-mining collapse; compare methods using validation ROC AUC and balanced accuracy, then discuss the observed curves.
-- **Batches:** P=16 identities and K=4 images per identity gives each batch positive and negative candidates for mining. Some identities have fewer than four images, so the sampler repeats an image and applies training augmentation.
-- **Hard mining warm-up:** the hard run starts with five semi-hard epochs, then switches to hard negatives to reduce the chance that the run stalls at the margin.
+- LFW has 5,749 identities and 13,233 valid 250 x 250 RGB images. Identity image counts range from 1 to 530, so the dataset is imbalanced. Plots are in `results/`.
+- The saved identity split has 1,176 train identities, 252 validation identities, and 252 test identities. Validation and test identities are distinct from training identities. Keep this committed split for the corrected run.
+- The CNN produces a 128D L2-normalized embedding. 128D is a compact starting point for saving and comparing vectors; no dimension sweep was performed.
+- Margin 0.2 means an active triplet asks the negative distance to be at least 0.2 more than the positive distance. With normalized embeddings, distances lie between 0 and 2. No margin sweep was performed.
+- P=16 identities and K=4 images per identity give batches with positive and negative examples. Identities with fewer than four images are sampled with replacement and receive training augmentation.
+- In the 40-epoch run, hard mining uses five semi-hard warm-up epochs. Semi-hard candidates must satisfy `d_ap < d_an < d_ap + margin`; batches with no valid candidates are skipped and counted.
 
-## Prepare and run
+## Run in Colab
 
-From the repository root, with the LFW folders under `data/raw/lfw`:
+1. Open `notebooks/train_colab.ipynb` from the current GitHub `main` branch.
+2. Select a GPU runtime. The notebook prints whether CUDA is available.
+3. Mount Drive and upload `lfw.tgz` to `MyDrive/facial-recognition-project/lfw.tgz`. Make it from your local extracted LFW folder with:
 
-```powershell
-python src/analyze_dataset.py
-python src/inspect_dataset.py
-python src/plot_sizes.py
-python src/prepare_dataset.py
-python src/train_model.py --epochs 40
-```
+   ```powershell
+   tar -czf lfw.tgz -C data/raw lfw
+   ```
 
-For Colab, package and upload the dataset archive first:
+4. Run notebook cells from top to bottom. It checks/extracts LFW, refreshes analysis, preserves the committed split, and runs a one-epoch semi-hard smoke check.
+5. Run the 40-epoch command after the smoke check:
 
-```powershell
-tar -czf lfw.tgz -C data/raw lfw
-```
+   ```text
+   python src/train_model.py --epochs 40
+   ```
 
-Upload `lfw.tgz` to `MyDrive/facial-recognition-project/lfw.tgz`. The notebook checks this path before extracting it.
+6. Let the final notebook cell save `data/processed`, `models`, and `results` to a new timestamped Drive folder. Keep that folder as the corrected run; don't mix it with the earlier output ZIP.
 
-For a quick pipeline check before the full comparison:
+## Check the corrected run
 
-```powershell
-python src/train_model.py --epochs 1 --methods semi-hard
-```
+Confirm that the summary contains exactly `easy`, `semi-hard`, and `hard`; the three history CSV files have 40 rows; and the plot shows train loss, validation loss, and validation ROC AUC. Each history also records validation accuracy, threshold, number of mined triplets, and skipped batches.
 
-That quick run writes outputs too. Run the full command afterward so the final comparison contains all three methods.
+The summary selects the model with the highest validation ROC AUC. Its checkpoint stores the model weights, preprocessing, threshold, mining method, epoch, and training settings. Do not report the older archive's metrics as results from the corrected miner.
 
-## Check the training result
-
-Training writes one best checkpoint per mining method under `models/mining_comparison/`, the top validation-AUC model to `models/best_model.pth`, and histories, a comparison CSV, a plot, and settings under `results/mining_comparison/`.
-
-Before calling the training phase complete, confirm:
-
-1. All three runs finish without errors and their train/validation losses and validation ROC AUC are recorded.
-2. The comparison plot and CSV include easy, semi-hard, and hard mining.
-3. `training_config.json` and the selected checkpoint include the preprocessing, margin, embedding size, threshold, and mining method.
-4. Explain the result from the curves and validation metrics. Do not claim the model learned well based on training loss alone.
-
-The separate test script, API, frontend, integration, README, submission, and self-evaluation are later project parts and are outside this training checklist.
+After this run is saved, Part C is the next task: build a separate test script using the untouched `Test` identities. Don't use those identities to train or choose the threshold.
