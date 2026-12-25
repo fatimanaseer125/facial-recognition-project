@@ -1,0 +1,36 @@
+{
+  "P": 16,
+  "K": 4,
+  "epochs": 40,
+  "learning_rate": 0.0003,
+  "margin": 0.2,
+  "embedding_size": 128,
+  "hard_warmup_epochs": 5,
+  "image_size": 112,
+  "crop_margin": 0.1,
+  "normalization_mean": [
+    0.5,
+    0.5,
+    0.5
+  ],
+  "normalization_std": [
+    0.5,
+    0.5,
+    0.5
+  ],
+  "selection_metric": "validation ROC AUC",
+  "methods": [
+    "easy",
+    "semi-hard",
+    "hard"
+  ],
+  "device": "cuda",
+  "validation_pairs": 3000,
+  "validation_triplets": 2000,
+  "train_identities": 1176,
+  "validation_identities": 252,
+  "selected_method": "semi-hard",
+  "selected_epoch": 40,
+  "selected_validation_auc": 0.9673244444444444,
+  "selected_threshold": 1.0248422622680664
+}
