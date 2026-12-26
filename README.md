@@ -1,24 +1,29 @@
-# Facial Recognition Project
+# Face Recognition on LFW
 
-An individual ANN and Deep Learning lab project using LFW, a CNN embedding model, triplet loss, and PyTorch.
+ANN and Deep Learning lab semester project (individual), Institute of Space Technology.
 
-## Current status
+## Project summary
 
-- Dataset exploration and identity-level split are prepared.
-- The corrected training pipeline compares easy, semi-hard, and hard triplet mining and saves the model configuration with the checkpoint.
-- The separate evaluation script reports verification and identification results on held-out identities.
-- The FastAPI app supports photo prediction, video processing, person enrollment, and a saved local face gallery.
-- The frontend provides photo, video, webcam, and gallery modes.
+The system recognises faces in a photo, a video file or a laptop webcam. A CNN that I train from scratch in PyTorch turns each face into a 128-number embedding. Training uses triplet loss with shared weights (a Siamese setup). FastAPI serves the model, and a web page draws boxes and names. No pretrained face recognition model is used. OpenCV only finds and crops faces.
 
-## Dataset and split
+## Folder structure
 
-Keep the LFW images out of GitHub. Place the extracted dataset in `data/raw/lfw/`, with one folder per identity. `data/processed/identity_splits.csv` is the identity assignment used for the corrected training run. The preparation script keeps this saved split by default and checks that the local LFW identities match it.
+```
+backend/        FastAPI server (main.py)
+frontend/       web page (HTML, JavaScript, CSS)
+models/         network definition and saved weights
+src/            data analysis, preprocessing and training
+testing/        separate testing script
+notebooks/      Colab training notebook
+data/processed/ identity split files
+results/        plots, training history and test results
+```
 
-The inspected dataset has 13,233 valid 250 x 250 RGB images across 5,749 identities. The split used by the earlier run has 1,176 train identities, 252 validation identities, and 252 test identities.
+The LFW images are not in the repository. Put them in `data/raw/lfw/`, one folder per person.
 
 ## Install
 
-Use Python 3.10 or newer. From the repository root:
+Python 3.10 or newer. In PowerShell, from the project folder:
 
 ```powershell
 python -m venv .venv
@@ -26,11 +31,7 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-On Linux or Colab, activate the environment using that platform's normal command. Colab also needs `opencv-python-headless` in place of `opencv-python`.
-
-## Explore and prepare data
-
-With LFW extracted to `data/raw/lfw/`:
+## Explore and prepare the data
 
 ```powershell
 python src/analyze_dataset.py
@@ -39,48 +40,82 @@ python src/plot_sizes.py
 python src/prepare_dataset.py
 ```
 
-The first three commands write dataset summaries and plots under `results/`. The final command preserves the committed identity assignments. Use `--resplit` only when you deliberately want a different experiment split.
+LFW has 5,749 people and 13,233 images, all 250 x 250. The number of images per person runs from 1 to 530, so the classes are very unbalanced.
+
+| Split | People | Images |
+|---|---|---|
+| Train | 1,176 | 6,886 |
+| Validation | 252 | 1,218 |
+| Test | 252 | 1,060 |
+
+Only people with at least two images are used. No person appears in two splits.
 
 ## Train
 
-Run this on a GPU runtime for practical training time:
+Training was run on a Colab T4 GPU. The notebook is `notebooks/train_colab.ipynb`: choose a GPU runtime, put `lfw.tgz` in your Drive folder `facial-recognition-project`, and run the cells from top to bottom.
 
-```powershell
+```
 python src/train_model.py --epochs 40
 ```
 
-The run compares easy, semi-hard, and hard mining. Semi-hard now selects negatives only when `d(a,p) < d(a,n) < d(a,p) + margin`. A method skips a batch when that batch has no negative of its requested type. Hard mining uses a five-epoch semi-hard warm-up in the 40-epoch run.
+Settings:
 
-Training writes histories, a comparison table, plot, and configuration under `results/mining_comparison/`; the selected checkpoint goes to `models/best_model.pth`, with per-method checkpoints under `models/mining_comparison/`.
+- Input: face crop of 112 x 112, 10% margin, normalised with mean and standard deviation 0.5.
+- Batches: 16 people with 4 images each.
+- Embedding size 128, L2 normalised. It keeps the gallery small and quick to compare.
+- Margin 0.2. A different person must be at least 0.2 farther away than the same person.
 
-## Settings
+Both values are common baselines from the FaceNet paper. I did not compare other sizes or margins.
 
-- The model uses a 128-dimensional L2-normalized embedding. This is a compact baseline choice; no embedding-size sweep has been run, so it is not claimed to be optimal.
-- The triplet margin is 0.2. For unit-length embeddings, this asks the negative distance to be at least 0.2 greater than the positive distance. No margin sweep has been run, so 0.2 is a documented baseline choice.
-- Faces are cropped to 112 x 112 with a 10% crop margin and normalized with mean and standard deviation `[0.5, 0.5, 0.5]`.
-- The verification threshold is selected on validation pairs and stored in the selected model checkpoint. Keep that threshold with the model when testing it later.
+## Test
 
-## Run the app
-
-From the repository root, activate the virtual environment and start the API:
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-python -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
 ```
-
-Open `http://127.0.0.1:8001/` for the Pehchaan frontend or `http://127.0.0.1:8001/docs` for the API documentation. The webcam works from localhost; allow camera access when the browser asks.
-
-The Video tab processes every 2nd, 3rd, or 4th frame, as selected in the interface. The Webcam tab sends sampled camera frames to the image endpoint. Both views display names, face boxes, distances, and processing speed.
-
-Use People to enroll one or more clear photos under the same name. The gallery embeddings are saved locally in `models/face_gallery.json`; `.gitignore` keeps this personal data out of GitHub. Keep that file on the laptop used for the demo.
-
-## Testing
-
-Run the separate held-out evaluation script with:
-
-```powershell
 python testing/test_model.py
 ```
 
-The script uses the saved checkpoint and writes verification, identification, and embedding outputs under `results/testing/`.
+The script loads the saved model, contains no training code, and writes its output to `results/testing/`.
+
+## Run the app
+
+```powershell
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8001
+```
+
+Open http://127.0.0.1:8001/ and allow camera access. The page loads some libraries and fonts from the internet. API documentation is at `/docs`.
+
+1. Open People and add your name with several clear photos.
+2. Use Photo, Video or Webcam to recognise faces.
+3. For video and webcam, choose whether the model runs on every 2nd, 3rd or 4th frame.
+
+Enrolled faces are saved in `models/face_gallery.json`, which is not pushed to GitHub.
+
+## Results
+
+### Triplet mining (validation people)
+
+| Mining | Best AUC | Accuracy | Best epoch |
+|---|---|---|---|
+| Semi-hard | 0.967 | 0.907 | 40 |
+| Hard | 0.966 | 0.911 | 40 |
+| Easy | 0.625 | 0.598 | 15 |
+
+Semi-hard was saved because it had the highest validation AUC, only slightly above hard. Easy mining picks negatives that are already far away, so its training loss drops to zero and the model stops learning. Hard mining starts with 5 semi-hard epochs to avoid collapse.
+
+Curves: `results/mining_comparison/mining_comparison.png`
+
+### Verification (test people)
+
+Accuracy 90.3% and ROC AUC 0.968 on 3,000 same-person and 3,000 different-person pairs. The distance threshold, 1.025, was chosen on validation pairs.
+
+### Identification (test people)
+
+Nearest neighbour and class centroid were compared on validation people. Centroid scored better, with an Unknown limit of 0.72.
+
+| Measure | Result |
+|---|---|
+| Known people named correctly | 51.1% |
+| Unknown people rejected | 78.2% |
+
+Identification is much weaker than verification. Each known person had only 3 gallery photos.
+
+The web app currently uses nearest neighbour with the 1.025 threshold, which differs from the test script. Unknown faces can be given a name more often in the app, so check the threshold with your own photos before relying on it.
