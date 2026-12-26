@@ -1,77 +1,123 @@
 <!doctype html>
 <html lang="en" data-theme="light">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#fff3f6">
-<meta name="description" content="A local facial recognition demo for photos, videos and your webcam.">
-<title>Pehchaan | Facial Recognition Studio</title>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
-<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-<script src="https://cdn.tailwindcss.com/3.4.17"></script>
-<script>tailwind.config={corePlugins:{preflight:false}}</script>
-<link href="style.css" rel="stylesheet">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fff3f6">
+  <meta name="description" content="Pehchaan facial recognition studio for photos, videos and webcam.">
+  <title>Pehchaan | Facial Recognition Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script async src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <script async src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link href="style.css" rel="stylesheet">
 </head>
 <body>
-<header class="container flex items-center justify-between py-3">
-  <strong class="brand"><span class="brand-mark">✦</span> Pehchaan</strong>
-  <div class="flex items-center gap-3"><span id="status">Connecting</span><button id="theme" class="ghost">Dark mode</button></div>
-</header>
-
-<section class="hero container row mx-auto">
-  <div class="col-md-6 self-center">
-    <h1>A face, and the name that goes with it.</h1>
-    <p>Add someone once. Pehchaan then finds them in photos, videos and your webcam, and says Unknown when it is not sure.</p>
-    <a href="#studio" class="solid">Start recognising</a>
-  </div>
-  <div class="col-md-6"><canvas id="head" aria-label="Rotating 3D face made of points"></canvas></div>
-</section>
-
-<main id="studio" class="container pb-5">
-  <nav class="nav modes" role="tablist">
-    <button type="button" class="active" data-bs-toggle="tab" data-bs-target="#image">Photo</button>
-    <button type="button" data-bs-toggle="tab" data-bs-target="#video">Video</button>
-    <button type="button" data-bs-toggle="tab" data-bs-target="#webcam">Webcam</button>
-    <button type="button" data-bs-toggle="tab" data-bs-target="#people">People</button>
-  </nav>
-  <div id="message" role="alert" hidden></div>
-  <div class="row g-4">
-    <div class="col-lg-8 tab-content">
-      <div class="tab-pane fade show active" id="image">
-        <label class="drop">Choose a photo<input type="file" accept="image/*" id="imageFile" hidden></label>
-        <div class="stage"><img id="photo" alt=""><canvas></canvas></div>
-      </div>
-      <div class="tab-pane fade" id="video">
-        <label class="drop">Choose a video<input type="file" accept="video/*" id="videoFile" hidden></label>
-        <div class="stage"><video id="clip" controls playsinline></video><canvas></canvas></div>
-      </div>
-      <div class="tab-pane fade" id="webcam">
-        <div class="flex gap-2 mb-3"><button type="button" id="start" class="solid">Start camera</button><button type="button" id="stop" class="ghost">Stop camera</button></div>
-        <div class="stage"><video id="cam" autoplay muted playsinline></video><canvas></canvas></div>
-      </div>
-      <div class="tab-pane fade" id="people">
-        <form id="enrol" class="panel">
-          <h2>Add a person</h2>
-          <input id="name" class="form-control" placeholder="Their name" required>
-          <input id="photos" class="form-control" type="file" accept="image/*" multiple>
-          <div class="flex gap-2 flex-wrap"><button type="submit" class="solid">Add photos</button><button type="button" id="snap" class="ghost">Use webcam snapshot</button></div>
-          <small>Add 5 or more clear photos with different angles and lighting.</small>
-        </form>
-        <ul id="list"></ul>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="#top" aria-label="Pehchaan home">
+        <span class="brand-symbol" aria-hidden="true">
+          <svg viewBox="0 0 40 40" role="img">
+            <path d="M20 3.5 23.2 13l9.5-3.2-3.2 9.5 7 5.7-10.1 1.2L20 36.5l-6.4-10.3-10.1-1.2 7-5.7-3.2-9.5 9.5 3.2z" fill="currentColor" opacity=".18"/>
+            <path d="M20 8.5c-5.6 0-9.5 4.3-9.5 9.7v5.4c0 5.1 4 8.8 9.5 8.8s9.5-3.7 9.5-8.8v-5.4c0-5.4-3.9-9.7-9.5-9.7Z" fill="none" stroke="currentColor" stroke-width="2.2"/>
+            <path d="M15.4 20.2v.2m9.2-.2v.2m-8.2 6c2.1 1.5 5.9 1.5 8 0" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <span class="brand-copy"><strong>Pehchaan</strong><small>FACE RECOGNITION STUDIO</small></span>
+      </a>
+      <div class="header-actions">
+        <span id="status" class="status-dot" role="status">Connecting</span>
+        <button id="theme" class="theme-button" type="button" aria-label="Switch to dark mode">Dark mode</button>
       </div>
     </div>
-    <aside class="col-lg-4">
-      <div class="panel">
-        <h2>Who is here</h2>
-        <ul id="found"><li>No faces yet.</li></ul>
-        <label for="every">Run the model every <b id="everyText">3</b> frames</label>
-        <input id="every" type="range" min="2" max="4" value="3" class="w-full">
-        <div id="speed"></div>
-      </div>
-    </aside>
-  </div>
-</main>
-<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="app.js"></script>
+  </header>
+
+  <section class="hero shell" id="top">
+    <div class="hero-copy">
+      <p class="eyebrow"><span></span> YOUR PRIVATE RECOGNITION SPACE</p>
+      <h1>A face, and the name that goes with it.</h1>
+      <p class="hero-description">Enroll a person once, then find them across photos, video, and your webcam.</p>
+      <a href="#studio" class="primary-button">Open the studio <span aria-hidden="true">↗</span></a>
+      <div class="hero-note"><span class="note-icon">✦</span> Built around your own trained face model</div>
+    </div>
+    <div class="hero-art" aria-label="Animated dotted face illustration">
+      <div class="art-orbit orbit-one"></div>
+      <div class="art-orbit orbit-two"></div>
+      <div class="art-glow"></div>
+      <canvas id="head" aria-label="Rotating three-dimensional dotted face"></canvas>
+      <div class="art-caption"><span class="caption-dot"></span> PEHCHAAN / 01</div>
+      <div class="art-chip">IDENTITY<br><b>IN EVERY FRAME</b></div>
+    </div>
+  </section>
+
+  <main class="shell studio" id="studio">
+    <div class="studio-heading">
+      <div><p class="eyebrow">DEMO WORKSPACE</p><h2>Recognition studio</h2></div>
+      <p>Choose a mode to begin</p>
+    </div>
+
+    <nav class="mode-nav" aria-label="Recognition modes">
+      <button type="button" class="mode-button active" data-view="image" aria-selected="true"><span>01</span> Photo</button>
+      <button type="button" class="mode-button" data-view="video" aria-selected="false"><span>02</span> Video</button>
+      <button type="button" class="mode-button" data-view="webcam" aria-selected="false"><span>03</span> Webcam</button>
+      <button type="button" class="mode-button" data-view="people" aria-selected="false"><span>04</span> People</button>
+    </nav>
+
+    <div id="message" class="message" role="alert" aria-live="polite" hidden></div>
+
+    <div class="studio-grid">
+      <section class="viewer-card" aria-label="Selected recognition mode">
+        <div class="mode-panel" id="image-panel">
+          <div class="panel-heading"><div><p class="eyebrow">IMAGE MODE</p><h3>Recognise a photo</h3></div><span class="step-pill">01 / 04</span></div>
+          <label class="upload-zone" for="imageFile"><span class="upload-icon">↑</span><strong>Choose a photo</strong><small>JPG, PNG or WEBP · one clear face works best</small><input type="file" accept="image/*" id="imageFile"></label>
+          <div class="stage" id="image-stage"><img id="photo" alt="Selected photo preview"><canvas aria-label="Detected face boxes"></canvas><div class="stage-empty">Your photo preview will appear here.</div></div>
+        </div>
+
+        <div class="mode-panel" id="video-panel" hidden>
+          <div class="panel-heading"><div><p class="eyebrow">VIDEO MODE</p><h3>Review a video</h3></div><span class="step-pill">02 / 04</span></div>
+          <label class="upload-zone" for="videoFile"><span class="upload-icon">↑</span><strong>Choose a video</strong><small>MP4 works best · sampled frames are analysed</small><input type="file" accept="video/*" id="videoFile"></label>
+          <div class="stage" id="video-stage"><video id="clip" controls playsinline></video><canvas aria-label="Detected face boxes"></canvas><div class="stage-empty">Your video preview will appear here.</div></div>
+        </div>
+
+        <div class="mode-panel" id="webcam-panel" hidden>
+          <div class="panel-heading"><div><p class="eyebrow">LIVE MODE</p><h3>Recognise with webcam</h3></div><span class="step-pill">03 / 04</span></div>
+          <div class="camera-actions"><button id="start" class="primary-button" type="button">Start camera</button><button id="stop" class="secondary-button" type="button" disabled>Stop camera</button></div>
+          <div class="stage camera-stage" id="webcam-stage"><video id="cam" autoplay muted playsinline></video><canvas aria-label="Live face boxes"></canvas><div class="stage-empty">Allow camera access, then start the live view.</div></div>
+        </div>
+
+        <div class="mode-panel" id="people-panel" hidden>
+          <div class="panel-heading"><div><p class="eyebrow">YOUR GALLERY</p><h3>Enroll a person</h3></div><span class="step-pill">04 / 04</span></div>
+          <form id="enrol" class="enrol-form">
+            <label for="name">Person's name</label>
+            <input id="name" class="text-input" placeholder="For example, Fatima Naseer" required maxlength="80">
+            <label class="upload-zone compact-zone" for="photos"><span class="upload-icon">＋</span><strong>Add face photos</strong><small>Select clear photos; each image is enrolled under this name.</small><input id="photos" type="file" accept="image/*" multiple></label>
+            <div class="camera-actions"><button class="primary-button" type="submit">Enroll selected photos</button><button type="button" id="snap" class="secondary-button">Use webcam snapshot</button></div>
+            <p class="form-hint">Use front-facing photos with different lighting and angles.</p>
+          </form>
+          <div class="gallery-heading"><h3>Saved people</h3><span id="gallery-count">Loading gallery…</span></div>
+          <ul id="list" class="people-list"></ul>
+        </div>
+      </section>
+
+      <aside class="results-card">
+        <div class="panel-heading"><div><p class="eyebrow">LIVE RESULTS</p><h3>Who is here</h3></div><span class="live-badge"><i></i> READY</span></div>
+        <ul id="found" class="found-list"><li class="empty-result">No faces detected yet.</li></ul>
+        <div class="divider"></div>
+        <label class="skip-label" for="every">Analyse every <b id="everyText">3</b> frames</label>
+        <input id="every" class="skip-slider" type="range" min="2" max="4" value="3">
+        <div class="skip-scale"><span>Faster</span><span>More detail</span></div>
+        <div class="performance-card"><span class="performance-icon">◷</span><div><small>PROCESSING</small><strong id="speed">Waiting for input</strong></div></div>
+        <p class="privacy-note"><span>✦</span> Your enrolled gallery stays on this computer.</p>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="site-footer shell"><span class="footer-brand">✦ Pehchaan</span><span>Facial Recognition Studio · Local demo</span></footer>
+
+  <script async src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script defer src="app.js"></script>
 </body>
 </html>

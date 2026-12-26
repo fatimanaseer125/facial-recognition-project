@@ -1,219 +1,538 @@
-const every = () => Number($('#every').val());
-const say = text => $('#message').text(text || '').prop('hidden', !text);
-const fail = x => say(x.responseJSON?.detail || 'The server is not running. Start it, then try again.');
-let stream, webcamRunning = false, webcamBusy = false, webcamFrame = 0;
-let webcamAnimation, timeline = [];
+const byId = id => document.getElementById(id);
+const all = selector => [...document.querySelectorAll(selector)];
+const root = document.documentElement;
+const message = byId("message");
+const everyInput = byId("every");
 
-// Theme
-$('#theme').on('click', function () {
-  const dark = document.documentElement.dataset.theme !== 'dark';
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  $(this).text(dark ? 'Light mode' : 'Dark mode');
+let cameraStream = null;
+let cameraRunning = false;
+let cameraBusy = false;
+let cameraFrame = 0;
+let cameraAnimation = 0;
+let videoTimeline = [];
+
+// Keep jQuery available as an optional enhancement without making the interface depend on its CDN.
+window.addEventListener("load", () => {
+  if (window.jQuery) root.dataset.jquery = "ready";
 });
-$('#every').on('input', () => $('#everyText').text(every()));
-$.get('/health').done(() => $('#status').text('Ready').addClass('online')).fail(() => { $('#status').text('Offline').addClass('offline'); say('The server is not running. Start it, then reload.'); });
 
-// Boxes and names. Boxes glide towards the latest result so skipped frames stay smooth.
-const target = new Map(), shown = new Map();
-function setFaces(canvas, faces) {
-  target.set(canvas, faces);
-  $('#found').html(faces.length ? '' : '<li>No face found.</li>');
-  faces.forEach(f => $('#found').append($('<li>').append($('<b>').text(f.name), $('<span>').text(f.distance === null ? '' : 'distance ' + f.distance))));
+function showMessage(text, kind = "error") {
+  message.textContent = text || "";
+  message.hidden = !text;
+  message.classList.toggle("success", kind === "success");
 }
-function draw() {
-  $('.stage').each(function () {
-    const media = $(this).children().first()[0], canvas = $(this).find('canvas')[0];
-    const w = media.videoWidth || media.naturalWidth, h = media.videoHeight || media.naturalHeight;
-    if (!w) return;
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const g = canvas.getContext('2d'), old = shown.get(canvas) || [];
-    const colors = getComputedStyle(document.documentElement);
-    const knownColor = colors.getPropertyValue('--accent').trim();
-    const unknownColor = colors.getPropertyValue('--pop').trim();
-    const textColor = colors.getPropertyValue('--ink').trim();
-    const now = (target.get(canvas) || []).map((f, i) => {
-      const box = { ...(old[i]?.box || f.box) };
-      for (const k in box) box[k] += (f.box[k] - box[k]) * 0.3;
-      return { ...f, box };
-    });
-    shown.set(canvas, now);
-    g.clearRect(0, 0, w, h);
-    const size = Math.max(14, w / 40);
-    g.font = `600 ${size}px Figtree, sans-serif`;
-    g.lineWidth = Math.max(2, w / 250);
-    now.forEach(({ box, name }) => {
-      const colour = name === 'Unknown' ? unknownColor : knownColor;
-      g.strokeStyle = g.fillStyle = colour;
-      g.strokeRect(box.x, box.y, box.width, box.height);
-      g.fillRect(box.x, box.y - size * 1.5, g.measureText(name).width + size, size * 1.5);
-      g.fillStyle = name === 'Unknown' ? textColor : '#fff';
-      g.fillText(name, box.x + size / 2, box.y - size * 0.4);
-    });
+
+function setMode(mode) {
+  all(".mode-button").forEach(button => {
+    const active = button.dataset.view === mode;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
   });
-  requestAnimationFrame(draw);
-}
-draw();
 
-// Send a file to the API
-function send(url, file, extra = {}) {
-  const data = new FormData();
-  data.append('file', file);
-  for (const k in extra) data.append(k, extra[k]);
-  say('');
-  return $.ajax({ url, method: 'POST', data, processData: false, contentType: false }).fail(fail);
+  all(".mode-panel").forEach(panel => {
+    panel.hidden = panel.id !== `${mode}-panel`;
+  });
+
+  if (mode !== "webcam") stopCamera();
+  showMessage("");
 }
 
-// Photo
-$('#imageFile').on('change', function () {
-  const file = this.files[0], canvas = $('#image canvas')[0];
+all(".mode-button").forEach(button => {
+  button.addEventListener("click", () => setMode(button.dataset.view));
+});
+
+byId("theme").addEventListener("click", () => {
+  const dark = root.dataset.theme !== "dark";
+  root.dataset.theme = dark ? "dark" : "light";
+  byId("theme").textContent = dark ? "Light mode" : "Dark mode";
+  byId("theme").setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+  try { localStorage.setItem("pehchaan-theme", root.dataset.theme); } catch {}
+});
+
+try {
+  const savedTheme = localStorage.getItem("pehchaan-theme");
+  if (savedTheme === "dark") {
+    root.dataset.theme = "dark";
+    byId("theme").textContent = "Light mode";
+    byId("theme").setAttribute("aria-label", "Switch to light mode");
+  }
+} catch {}
+
+everyInput.addEventListener("input", () => {
+  byId("everyText").textContent = everyInput.value;
+});
+
+async function readResponse(response) {
+  let data = {};
+  try { data = await response.json(); } catch {}
+  if (!response.ok) {
+    const detail = Array.isArray(data.detail)
+      ? data.detail.map(item => item.msg).join("; ")
+      : data.detail;
+    throw new Error(detail || `Request failed (${response.status}).`);
+  }
+  return data;
+}
+
+async function postFile(url, file, fields = {}) {
+  const form = new FormData();
+  form.append("file", file, file.name || "webcam.jpg");
+  Object.entries(fields).forEach(([key, value]) => form.append(key, value));
+  const response = await fetch(url, { method: "POST", body: form });
+  return readResponse(response);
+}
+
+function updateFound(faces) {
+  const list = byId("found");
+  list.replaceChildren();
+
+  if (!faces.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty-result";
+    empty.textContent = "No faces detected in this frame.";
+    list.append(empty);
+    return;
+  }
+
+  faces.forEach(face => {
+    const row = document.createElement("li");
+    row.className = "found-row";
+
+    const info = document.createElement("span");
+    info.className = "found-info";
+    const name = document.createElement("strong");
+    name.textContent = face.name;
+    const distance = document.createElement("small");
+    distance.textContent = face.distance === null ? "No gallery match" : `Distance ${face.distance}`;
+    info.append(name, distance);
+
+    const badge = document.createElement("span");
+    badge.className = face.name === "Unknown" ? "unknown-badge" : "recognized-badge";
+    badge.textContent = face.name === "Unknown" ? "UNKNOWN" : "MATCH";
+    row.append(info, badge);
+    list.append(row);
+  });
+}
+
+function setFaces(stage, faces) {
+  const canvas = stage.querySelector("canvas");
+  canvas.targetFaces = faces;
+  updateFound(faces);
+}
+
+function paintStage(stage) {
+  const media = stage.querySelector("img, video");
+  const canvas = stage.querySelector("canvas");
+  const width = media instanceof HTMLVideoElement ? media.videoWidth : media.naturalWidth;
+  const height = media instanceof HTMLVideoElement ? media.videoHeight : media.naturalHeight;
+  if (!width || !height) return;
+
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+
+  const context = canvas.getContext("2d");
+  const targets = canvas.targetFaces || [];
+  const oldFaces = canvas.shownFaces || [];
+  const faces = targets.map((face, index) => {
+    const prior = oldFaces[index]?.box || face.box;
+    const box = {};
+    for (const key of ["x", "y", "width", "height"]) {
+      box[key] = prior[key] + (face.box[key] - prior[key]) * 0.32;
+    }
+    return { ...face, box };
+  });
+  canvas.shownFaces = faces;
+
+  context.clearRect(0, 0, width, height);
+  const colors = getComputedStyle(root);
+  const known = colors.getPropertyValue("--rose").trim();
+  const unknown = colors.getPropertyValue("--gold").trim();
+  const ink = colors.getPropertyValue("--ink").trim();
+  const fontSize = Math.max(14, width / 42);
+  context.font = `700 ${fontSize}px Figtree, Segoe UI, sans-serif`;
+  context.lineWidth = Math.max(2, width / 280);
+
+  faces.forEach(({ box, name }) => {
+    const color = name === "Unknown" ? unknown : known;
+    const labelHeight = fontSize * 1.55;
+    const labelY = Math.max(labelHeight, box.y);
+    context.strokeStyle = color;
+    context.fillStyle = color;
+    context.strokeRect(box.x, box.y, box.width, box.height);
+    context.fillRect(box.x, labelY - labelHeight, context.measureText(name).width + fontSize, labelHeight);
+    context.fillStyle = name === "Unknown" ? ink : "#ffffff";
+    context.fillText(name, box.x + fontSize / 2, labelY - fontSize * 0.38);
+  });
+}
+
+function renderStages() {
+  all(".stage").forEach(paintStage);
+  requestAnimationFrame(renderStages);
+}
+renderStages();
+
+function updateSpeed(text) {
+  byId("speed").textContent = text;
+}
+
+byId("imageFile").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
   if (!file) return;
-  target.set(canvas, []);
-  $('#photo').attr('src', URL.createObjectURL(file));
-  send('/predict/image', file).done(r => {
-    setFaces(canvas, r.faces);
-    $('#speed').text(`Took ${Math.round(r.latency_ms)} ms`);
-    if (!r.faces.length) say('No face found. Try a clear, front facing photo.');
-  });
-});
 
-// Video
-$('#videoFile').on('change', function () {
-  const file = this.files[0];
-  if (!file) return;
-  timeline = [];
-  $('#clip').attr('src', URL.createObjectURL(file));
-  $('#speed').text('Reading the video. This can take a while.');
-  send('/predict/video?every=' + every(), file).done(r => {
-    timeline = r.frames;
-    $('#speed').text(`Processed at ${r.processing_fps} FPS. Press play.`);
-  });
-});
-$('#clip').on('timeupdate seeked', function () {
-  const frame = timeline.filter(f => f.time <= this.currentTime + 0.1).pop();
-  if (frame) setFaces($('#video canvas')[0], frame.faces);
-});
+  const stage = byId("image-stage");
+  const photo = byId("photo");
+  if (photo.previewUrl) URL.revokeObjectURL(photo.previewUrl);
+  photo.previewUrl = URL.createObjectURL(file);
+  photo.src = photo.previewUrl;
+  stage.classList.add("has-media");
+  setFaces(stage, []);
+  updateSpeed("Analysing photo…");
+  showMessage("");
 
-// Webcam
-async function openCamera() {
-  if (stream) return true;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
-    const video = $('#cam')[0];
-    video.srcObject = stream;
+    const result = await postFile("/predict/image", file);
+    setFaces(stage, result.faces);
+    updateSpeed(`${Math.round(result.latency_ms)} ms · ${result.fps} FPS`);
+    if (!result.faces.length) showMessage("No face found. Try a clear, front-facing photo.");
+  } catch (error) {
+    updateSpeed("Waiting for input");
+    showMessage(error.message);
+  }
+});
+
+byId("videoFile").addEventListener("change", async event => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+
+  const stage = byId("video-stage");
+  const video = byId("clip");
+  if (video.previewUrl) URL.revokeObjectURL(video.previewUrl);
+  video.previewUrl = URL.createObjectURL(file);
+  video.src = video.previewUrl;
+  stage.classList.add("has-media");
+  videoTimeline = [];
+  setFaces(stage, []);
+  updateSpeed("Processing sampled video frames…");
+  showMessage("");
+
+  try {
+    const result = await postFile(`/predict/video?every=${everyInput.value}`, file);
+    videoTimeline = result.frames;
+    updateSpeed(`${result.processing_fps} processing FPS · every ${result.frame_skip} frames`);
+    if (!videoTimeline.length) showMessage("No readable frames were found in this video.");
+  } catch (error) {
+    updateSpeed("Waiting for input");
+    showMessage(error.message);
+  }
+});
+
+byId("clip").addEventListener("timeupdate", event => {
+  if (!videoTimeline.length) return;
+  const time = event.currentTarget.currentTime;
+  let frame = videoTimeline[0];
+  for (const candidate of videoTimeline) {
+    if (candidate.time > time + 0.08) break;
+    frame = candidate;
+  }
+  setFaces(byId("video-stage"), frame.faces);
+});
+byId("clip").addEventListener("seeked", event => event.currentTarget.dispatchEvent(new Event("timeupdate")));
+
+async function openCamera() {
+  if (cameraStream) return true;
+  if (!navigator.mediaDevices?.getUserMedia) {
+    showMessage("This browser cannot access a camera here. Open the app on localhost in a recent browser.");
+    return false;
+  }
+
+  try {
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+      audio: false,
+    });
+    const video = byId("cam");
+    video.srcObject = cameraStream;
     await video.play();
+    if (!video.videoWidth) {
+      await new Promise(resolve => video.addEventListener("loadeddata", resolve, { once: true }));
+    }
+    byId("webcam-stage").classList.add("has-media");
     return true;
   } catch {
-    say('Camera is blocked or busy. Allow camera access in the browser and try again.');
+    cameraStream?.getTracks().forEach(track => track.stop());
+    cameraStream = null;
+    showMessage("Camera access failed. Allow camera permission in the browser and close other apps using the camera.");
     return false;
   }
 }
-function grab() {
-  const video = $('#cam')[0], c = document.createElement('canvas');
-  c.width = video.videoWidth; c.height = video.videoHeight;
-  c.getContext('2d').drawImage(video, 0, 0);
-  return new Promise(done => c.toBlob(done, 'image/jpeg', 0.8));
-}
-function stop() {
-  webcamRunning = false;
-  if (webcamAnimation) cancelAnimationFrame(webcamAnimation);
-  stream?.getTracks().forEach(t => t.stop());
-  stream = null;
-  setFaces($('#webcam canvas')[0], []);
-}
-$('#stop').on('click', stop);
-async function cameraLoop() {
-  if (!webcamRunning) return;
 
-  webcamFrame += 1;
-  if (webcamFrame % every() === 0 && !webcamBusy && $('#cam')[0].videoWidth) {
-    webcamBusy = true;
+function captureCameraFrame() {
+  const video = byId("cam");
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
 
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("Could not capture a webcam frame.")), "image/jpeg", 0.86);
+  });
+}
+
+function stopCamera() {
+  cameraRunning = false;
+  if (cameraAnimation) cancelAnimationFrame(cameraAnimation);
+  cameraStream?.getTracks().forEach(track => track.stop());
+  cameraStream = null;
+  byId("cam").srcObject = null;
+  byId("webcam-stage").classList.remove("has-media");
+  setFaces(byId("webcam-stage"), []);
+  byId("start").disabled = false;
+  byId("stop").disabled = true;
+}
+
+function cameraLoop() {
+  if (!cameraRunning) return;
+
+  cameraFrame += 1;
+  if (cameraFrame % Number(everyInput.value) === 0 && !cameraBusy && byId("cam").videoWidth) {
+    cameraBusy = true;
+    captureCameraFrame()
+      .then(blob => postFile("/predict/image", blob))
+      .then(result => {
+        setFaces(byId("webcam-stage"), result.faces);
+        updateSpeed(`${Math.round(result.latency_ms)} ms · ${result.fps} FPS`);
+      })
+      .catch(error => {
+        showMessage(error.message);
+        stopCamera();
+      })
+      .finally(() => { cameraBusy = false; });
+  }
+
+  cameraAnimation = requestAnimationFrame(cameraLoop);
+}
+
+byId("start").addEventListener("click", async () => {
+  byId("start").disabled = true;
+  showMessage("");
+  if (!await openCamera()) {
+    byId("start").disabled = false;
+    return;
+  }
+
+  cameraFrame = 0;
+  cameraRunning = true;
+  byId("stop").disabled = false;
+  updateSpeed(`Analysing every ${everyInput.value} frames…`);
+  cameraLoop();
+});
+byId("stop").addEventListener("click", stopCamera);
+
+async function refreshGallery() {
+  try {
+    const response = await fetch("/gallery");
+    const people = await readResponse(response);
+    const list = byId("list");
+    list.replaceChildren();
+    const totalSamples = people.reduce((sum, person) => sum + person.samples, 0);
+    byId("gallery-count").textContent = `${people.length} people · ${totalSamples} photos`;
+
+    if (!people.length) {
+      const empty = document.createElement("li");
+      empty.className = "empty-result";
+      empty.textContent = "No one enrolled yet. Add a person above.";
+      list.append(empty);
+      return;
+    }
+
+    people.forEach(person => {
+      const row = document.createElement("li");
+      row.className = "people-row";
+      const info = document.createElement("span");
+      info.className = "person-info";
+      const name = document.createElement("strong");
+      name.textContent = person.name;
+      const samples = document.createElement("small");
+      samples.textContent = `${person.samples} saved photos`;
+      info.append(name, samples);
+
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "remove-button";
+      remove.textContent = "Remove";
+      remove.addEventListener("click", async () => {
+        if (!window.confirm(`Remove ${person.name} and all of their saved face samples?`)) return;
+        try {
+          const response = await fetch(`/gallery/${encodeURIComponent(person.name)}`, { method: "DELETE" });
+          await readResponse(response);
+          showMessage(`${person.name} was removed from the gallery.`, "success");
+          await refreshGallery();
+        } catch (error) {
+          showMessage(error.message);
+        }
+      });
+
+      row.append(info, remove);
+      list.append(row);
+    });
+  } catch (error) {
+    byId("gallery-count").textContent = "Gallery unavailable";
+    showMessage(error.message);
+  }
+}
+
+async function enrollPhoto(file, name) {
+  return postFile("/enroll/image", file, { name });
+}
+
+byId("enrol").addEventListener("submit", async event => {
+  event.preventDefault();
+  const name = byId("name").value.trim();
+  const files = [...byId("photos").files];
+  if (!name) return showMessage("Enter a name before enrolling photos.");
+  if (!files.length) return showMessage("Choose at least one face photo.");
+
+  const submit = event.currentTarget.querySelector('[type="submit"]');
+  submit.disabled = true;
+  let saved = 0;
+  const errors = [];
+
+  for (const file of files) {
     try {
-      const blob = await grab();
-      const frame = new File([blob], 'webcam.jpg', { type: 'image/jpeg' });
-      const result = await send('/predict/image', frame);
-      setFaces($('#webcam canvas')[0], result.faces);
-      $('#speed').text(`Model ${Math.round(result.latency_ms)} ms · ${result.fps} FPS`);
-    } catch {
-      stop();
-    } finally {
-      webcamBusy = false;
+      await enrollPhoto(file, name);
+      saved += 1;
+    } catch (error) {
+      errors.push(`${file.name}: ${error.message}`);
     }
   }
 
-  if (webcamRunning) webcamAnimation = requestAnimationFrame(cameraLoop);
-}
-$('#start').on('click', async () => {
-  stop();
+  submit.disabled = false;
+  byId("photos").value = "";
+  if (saved) {
+    showMessage(`Saved ${saved} photo${saved === 1 ? "" : "s"} for ${name}.`, "success");
+    await refreshGallery();
+  }
+  if (errors.length) showMessage(errors[0]);
+});
+
+byId("snap").addEventListener("click", async () => {
+  const name = byId("name").value.trim();
+  if (!name) return showMessage("Enter the person's name first.");
   if (!await openCamera()) return;
-  webcamFrame = 0;
-  webcamRunning = true;
-  cameraLoop();
+
+  try {
+    await new Promise(resolve => setTimeout(resolve, 450));
+    const blob = await captureCameraFrame();
+    const result = await enrollPhoto(blob, name);
+    showMessage(`Saved a webcam photo for ${result.name}. ${result.samples_for_person} photos total.`, "success");
+    await refreshGallery();
+  } catch (error) {
+    showMessage(error.message);
+  } finally {
+    stopCamera();
+  }
 });
 
-// People
-function loadPeople() {
-  $.get('/gallery').done(people => {
-    $('#list').html(people.length ? '' : '<li>No one added yet. Add yourself first.</li>');
-    people.forEach(p => {
-      const remove = $('<button class="ghost">').text('Remove').on('click', () =>
-        {
-          if (!confirm(`Remove ${p.name} and their saved face samples?`)) return;
-          $.ajax({ url: '/gallery/' + encodeURIComponent(p.name), method: 'DELETE' }).done(loadPeople).fail(fail);
-        });
-      $('#list').append($('<li>').append($('<span>').text(`${p.name}, ${p.samples} photos`), remove));
-    });
-  });
+async function checkServer() {
+  try {
+    const response = await fetch("/health");
+    const health = await readResponse(response);
+    byId("status").textContent = "Connected";
+    byId("status").classList.remove("offline");
+    byId("status").classList.add("online");
+    byId("speed").textContent = `${health.people_in_gallery} people in gallery · ${health.device.toUpperCase()}`;
+    await refreshGallery();
+  } catch {
+    byId("status").textContent = "Offline";
+    byId("status").classList.remove("online");
+    byId("status").classList.add("offline");
+    byId("speed").textContent = "API is not responding";
+    showMessage("The recognition server is not responding. Start it and reload this page.");
+  }
 }
-function enrol(file) {
-  const name = $('#name').val().trim();
-  if (!name) return say('Type a name first.');
-  return send('/enroll/image', file, { name }).done(r => { say(`Added ${r.name}. ${r.samples_for_person} photos saved.`); loadPeople(); });
-}
-$('#enrol').on('submit', async e => {
-  e.preventDefault();
-  const files = [...$('#photos')[0].files];
-  if (!files.length) return say('Choose at least one photo.');
-  for (const file of files) { try { await enrol(file); } catch {} }
-});
-$('#snap').on('click', async () => {
-  if (await openCamera()) { await new Promise(r => setTimeout(r, 700)); enrol(await grab()); }
-});
-loadPeople();
 
-// Hero: a 3D head drawn from points, turning with the mouse
-const head = $('#head')[0], pen = head.getContext('2d'), points = [];
-// A face mask: only the front of the head, with a nose, eye sockets and a narrow chin
+// Draw a small animated face using the brand colours.
+const head = byId("head");
+const pen = head.getContext("2d");
+const points = [];
 const bump = (dx, dy, sx, sy) => Math.exp(-(dx * dx * sx + dy * dy * sy));
-function addPoint(x, y, strong) {
-  const wide = 0.82 * (y > 0 ? 1 - 0.38 * y ** 3 : 1 - 0.08 * y * y);
+
+function addPoint(x, y, strong = false) {
+  const width = 0.82 * (y > 0 ? 1 - 0.38 * y ** 3 : 1 - 0.08 * y * y);
   if (x * x + y * y / 1.25 > 1) return;
   const z = 0.75 * Math.sqrt(Math.max(0, 1 - x * x - y * y / 1.25))
-    + 0.34 * bump(x, y - 0.12, 90, 12) - 0.2 * bump(Math.abs(x) - 0.36, y + 0.2, 40, 60);
-  points.push([x * wide, y * 1.02, z, strong]);
+    + 0.34 * bump(x, y - 0.12, 90, 12)
+    - 0.2 * bump(Math.abs(x) - 0.36, y + 0.2, 40, 60);
+  points.push([x * width, y * 1.02, z, strong]);
 }
-for (let y = -1.1; y <= 1.1; y += 0.085) for (let x = -1; x <= 1; x += 0.085) addPoint(x, y);
-for (let t = 0; t < 6.28; t += 0.25) {
-  for (const side of [-0.36, 0.36]) addPoint(side + 0.17 * Math.cos(t), -0.2 + 0.07 * Math.sin(t), true);
-  addPoint(0.3 * Math.cos(t), 0.5 + 0.08 * Math.sin(t), true);
+
+for (let y = -1.1; y <= 1.1; y += 0.085) {
+  for (let x = -1; x <= 1; x += 0.085) addPoint(x, y);
 }
-for (let x = 0.16; x <= 0.58; x += 0.06) for (const side of [-x, x]) addPoint(side, -0.38 - 0.05 * bump(x - 0.36, 0, 30, 0), true);
+for (let angle = 0; angle < Math.PI * 2; angle += 0.25) {
+  for (const side of [-0.36, 0.36]) addPoint(side + 0.17 * Math.cos(angle), -0.2 + 0.07 * Math.sin(angle), true);
+  addPoint(0.3 * Math.cos(angle), 0.5 + 0.08 * Math.sin(angle), true);
+}
+for (let x = 0.16; x <= 0.58; x += 0.06) {
+  for (const side of [-x, x]) addPoint(side, -0.38 - 0.05 * bump(x - 0.36, 0, 30, 0), true);
+}
+
 let pointer = 0;
-$(document).on('mousemove', e => pointer = e.clientX / innerWidth - 0.5);
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-function spin(time) {
-  const w = head.width = head.clientWidth, h = head.height = head.clientHeight;
-  const turn = (calm ? 0.4 : Math.sin(time / 1800) * 0.5) + pointer * 0.6, scan = calm ? 0 : Math.sin(time / 900) * 1.1;
-  const css = getComputedStyle(document.documentElement);
-  points.forEach(([x, y, z, strong]) => {
-    const rx = x * Math.cos(turn) + z * Math.sin(turn), rz = z * Math.cos(turn) - x * Math.sin(turn);
-    const depth = 3 / (3 - rz), lit = Math.abs(y - scan) < 0.07;
-    pen.globalAlpha = strong ? 1 : 0.2 + Math.max(0, rz) * 0.6;
-    pen.fillStyle = css.getPropertyValue(lit ? '--accent' : '--ink');
-    pen.beginPath();
-    pen.arc(w / 2 + rx * depth * h * 0.36, h / 2 + y * depth * h * 0.36, (lit ? 3.2 : strong ? 3 : 1.6) * depth, 0, 7);
-    pen.fill();
-  });
-  requestAnimationFrame(spin);
+let headWidth = 0;
+let headHeight = 0;
+let pixelRatio = 1;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+head.parentElement.addEventListener("pointermove", event => {
+  const bounds = head.parentElement.getBoundingClientRect();
+  pointer = (event.clientX - bounds.left) / bounds.width - 0.5;
+});
+
+function animateHead(time) {
+  const width = head.clientWidth;
+  const height = head.clientHeight;
+  if (width && height) {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (width !== headWidth || height !== headHeight || ratio !== pixelRatio) {
+      headWidth = width;
+      headHeight = height;
+      pixelRatio = ratio;
+      head.width = Math.round(width * ratio);
+      head.height = Math.round(height * ratio);
+      pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+
+    pen.clearRect(0, 0, width, height);
+    const turn = (reducedMotion ? 0.35 : Math.sin(time / 1800) * 0.48) + pointer * 0.48;
+    const scan = reducedMotion ? 0 : Math.sin(time / 900) * 1.1;
+    const colors = getComputedStyle(root);
+    const accent = colors.getPropertyValue("--rose").trim();
+    const ink = colors.getPropertyValue("--ink").trim();
+
+    points.forEach(([x, y, z, strong]) => {
+      const rotatedX = x * Math.cos(turn) + z * Math.sin(turn);
+      const rotatedZ = z * Math.cos(turn) - x * Math.sin(turn);
+      const depth = 3 / (3 - rotatedZ);
+      const lit = Math.abs(y - scan) < 0.07;
+      pen.globalAlpha = strong ? 1 : 0.2 + Math.max(0, rotatedZ) * 0.62;
+      pen.fillStyle = lit ? accent : ink;
+      pen.beginPath();
+      pen.arc(
+        width / 2 + rotatedX * depth * height * 0.36,
+        height / 2 + y * depth * height * 0.36,
+        (lit ? 3 : strong ? 2.7 : 1.5) * depth,
+        0,
+        Math.PI * 2,
+      );
+      pen.fill();
+    });
+    pen.globalAlpha = 1;
+  }
+  requestAnimationFrame(animateHead);
 }
-requestAnimationFrame(spin);
+
+checkServer();
+requestAnimationFrame(animateHead);
