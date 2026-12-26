@@ -5,9 +5,10 @@ An individual ANN and Deep Learning lab project using LFW, a CNN embedding model
 ## Current status
 
 - Dataset exploration and identity-level split are prepared.
-- The earlier 40-epoch run is saved in the supplied training archive. Its semi-hard miner did not enforce the upper margin bound, so those mining results are reference output only.
-- The semi-hard implementation is now corrected. Run the three mining methods again before treating Part A/B results as final.
-- The separate test script, API, frontend, and full application are not complete yet.
+- The corrected training pipeline compares easy, semi-hard, and hard triplet mining and saves the model configuration with the checkpoint.
+- The separate evaluation script reports verification and identification results on held-out identities.
+- The FastAPI app supports photo prediction, video processing, person enrollment, and a saved local face gallery.
+- The frontend provides photo, video, webcam, and gallery modes.
 
 ## Dataset and split
 
@@ -59,8 +60,27 @@ Training writes histories, a comparison table, plot, and configuration under `re
 - Faces are cropped to 112 x 112 with a 10% crop margin and normalized with mean and standard deviation `[0.5, 0.5, 0.5]`.
 - The verification threshold is selected on validation pairs and stored in the selected model checkpoint. Keep that threshold with the model when testing it later.
 
-## Next project part
+## Run the app
 
-Create a separate script under `testing/` that loads `models/best_model.pth` and evaluates the held-out `Test` identities. It should report verification accuracy, ROC curve, AUC, and the chosen distance threshold; build a known-person gallery and return `Unknown` for a non-match; and save embedding and same/different distance plots. Do not use the Test identities for training or threshold selection.
+From the repository root, activate the virtual environment and start the API:
 
-The project requirements also include a FastAPI backend, an HTML/JavaScript/CSS frontend, end-to-end demo instructions, GitHub commit history, and the self-evaluation form. Those parts are still to do.
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m uvicorn backend.main:app --host 127.0.0.1 --port 8001 --reload
+```
+
+Open `http://127.0.0.1:8001/` for the Pehchaan frontend or `http://127.0.0.1:8001/docs` for the API documentation. The webcam works from localhost; allow camera access when the browser asks.
+
+The Video tab processes every 2nd, 3rd, or 4th frame, as selected in the interface. The Webcam tab sends sampled camera frames to the image endpoint. Both views display names, face boxes, distances, and processing speed.
+
+Use People to enroll one or more clear photos under the same name. The gallery embeddings are saved locally in `models/face_gallery.json`; `.gitignore` keeps this personal data out of GitHub. Keep that file on the laptop used for the demo.
+
+## Testing
+
+Run the separate held-out evaluation script with:
+
+```powershell
+python testing/test_model.py
+```
+
+The script uses the saved checkpoint and writes verification, identification, and embedding outputs under `results/testing/`.

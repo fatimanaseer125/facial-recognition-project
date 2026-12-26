@@ -2,12 +2,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 import json
 import sys
+import tempfile
 import time
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import torch
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 # Find the project folders
 ROOT = Path(__file__).resolve().parents[1]
@@ -75,6 +79,16 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Facial Recognition API", lifespan=lifespan)
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 # Check that the API and model are running
 @app.get("/health")
@@ -118,6 +132,47 @@ def make_embeddings(request: Request, face_crops):
         embeddings = request.app.state.model(tensor)
 
     return embeddings.cpu().numpy()
+
+
+# Detect and identify every face in an RGB image
+def recognize_faces(image, application):
+    boxes = detect_faces(image)
+    if not boxes:
+        return []
+
+    face_crops = [crop_face(image, box) for box in boxes]
+    embeddings = make_embeddings(SimpleNamespace(app=application), face_crops)
+    results = []
+
+    for box, embedding in zip(boxes, embeddings):
+        name = "Unknown"
+        distance = None
+
+        if application.state.gallery:
+            nearest_name = None
+            nearest_distance = float("inf")
+
+            for person_name, saved_embeddings in application.state.gallery.items():
+                person_distance = min(
+                    float(np.linalg.norm(embedding - saved_embedding))
+                    for saved_embedding in saved_embeddings
+                )
+                if person_distance < nearest_distance:
+                    nearest_name = person_name
+                    nearest_distance = person_distance
+
+            distance = nearest_distance
+            if distance <= application.state.threshold:
+                name = nearest_name
+
+        x, y, width, height = box
+        results.append({
+            "box": {"x": x, "y": y, "width": width, "height": height},
+            "name": name,
+            "distance": round(distance, 4) if distance is not None else None,
+        })
+
+    return results
 
 
 # Enroll the largest detected face and save its embedding
@@ -231,3 +286,90 @@ def predict_image(request: Request, file: UploadFile = File(...)):
         "latency_ms": round(elapsed_ms, 2),
         "fps": round(1000 / elapsed_ms, 2) if elapsed_ms else 0,
     }
+
+
+# Return the enrolled people and their saved sample counts
+@app.get("/gallery")
+def get_gallery(request: Request):
+    return [
+        {"name": name, "samples": len(samples)}
+        for name, samples in request.app.state.gallery.items()
+    ]
+
+
+# Remove one person and persist the updated gallery
+@app.delete("/gallery/{name}")
+def delete_person(name: str, request: Request):
+    if name not in request.app.state.gallery:
+        raise HTTPException(status_code=404, detail="Person not found in gallery.")
+
+    del request.app.state.gallery[name]
+    save_gallery(request.app.state.gallery)
+    return {"removed": name}
+
+
+# Process a configurable sample of frames from an uploaded video
+@app.post("/predict/video")
+def predict_video(
+    request: Request,
+    file: UploadFile = File(...),
+    every: int = 3,
+):
+    every = max(2, min(every, 4))
+    suffix = Path(file.filename or "").suffix or ".mp4"
+    temp_path = None
+    capture = None
+
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as temp_file:
+            temp_file.write(file.file.read())
+            temp_path = temp_file.name
+
+        capture = cv2.VideoCapture(temp_path)
+        if not capture.isOpened():
+            raise HTTPException(
+                status_code=400,
+                detail="Could not read this video. Please try an MP4 file.",
+            )
+
+        source_fps = capture.get(cv2.CAP_PROP_FPS) or 25.0
+        frames = []
+        frame_index = 0
+        start_time = time.perf_counter()
+
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+
+            if frame_index % every == 0:
+                rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                faces = recognize_faces(rgb_frame, request.app)
+                frames.append({
+                    "time": frame_index / source_fps,
+                    "faces": faces,
+                })
+
+            frame_index += 1
+
+        elapsed = time.perf_counter() - start_time
+        if frame_index == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="The video contains no readable frames.",
+            )
+
+        return {
+            "frames": frames,
+            "frame_skip": every,
+            "processing_fps": round(frame_index / elapsed, 2) if elapsed else 0,
+        }
+    finally:
+        if capture is not None:
+            capture.release()
+        if temp_path and Path(temp_path).exists():
+            Path(temp_path).unlink()
+
+
+# Serve the frontend after registering every API route
+app.mount("/", StaticFiles(directory=ROOT / "frontend", html=True), name="frontend")

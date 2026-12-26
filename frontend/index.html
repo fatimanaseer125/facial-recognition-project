@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#fff3f6">
+<meta name="description" content="A local facial recognition demo for photos, videos and your webcam.">
+<title>Pehchaan | Facial Recognition Studio</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,800&family=Figtree:wght@400;600&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.17"></script>
+<script>tailwind.config={corePlugins:{preflight:false}}</script>
+<link href="style.css" rel="stylesheet">
+</head>
+<body>
+<header class="container flex items-center justify-between py-3">
+  <strong class="brand"><span class="brand-mark">✦</span> Pehchaan</strong>
+  <div class="flex items-center gap-3"><span id="status">Connecting</span><button id="theme" class="ghost">Dark mode</button></div>
+</header>
+
+<section class="hero container row mx-auto">
+  <div class="col-md-6 self-center">
+    <h1>A face, and the name that goes with it.</h1>
+    <p>Add someone once. Pehchaan then finds them in photos, videos and your webcam, and says Unknown when it is not sure.</p>
+    <a href="#studio" class="solid">Start recognising</a>
+  </div>
+  <div class="col-md-6"><canvas id="head" aria-label="Rotating 3D face made of points"></canvas></div>
+</section>
+
+<main id="studio" class="container pb-5">
+  <nav class="nav modes" role="tablist">
+    <button type="button" class="active" data-bs-toggle="tab" data-bs-target="#image">Photo</button>
+    <button type="button" data-bs-toggle="tab" data-bs-target="#video">Video</button>
+    <button type="button" data-bs-toggle="tab" data-bs-target="#webcam">Webcam</button>
+    <button type="button" data-bs-toggle="tab" data-bs-target="#people">People</button>
+  </nav>
+  <div id="message" role="alert" hidden></div>
+  <div class="row g-4">
+    <div class="col-lg-8 tab-content">
+      <div class="tab-pane fade show active" id="image">
+        <label class="drop">Choose a photo<input type="file" accept="image/*" id="imageFile" hidden></label>
+        <div class="stage"><img id="photo" alt=""><canvas></canvas></div>
+      </div>
+      <div class="tab-pane fade" id="video">
+        <label class="drop">Choose a video<input type="file" accept="video/*" id="videoFile" hidden></label>
+        <div class="stage"><video id="clip" controls playsinline></video><canvas></canvas></div>
+      </div>
+      <div class="tab-pane fade" id="webcam">
+        <div class="flex gap-2 mb-3"><button type="button" id="start" class="solid">Start camera</button><button type="button" id="stop" class="ghost">Stop camera</button></div>
+        <div class="stage"><video id="cam" autoplay muted playsinline></video><canvas></canvas></div>
+      </div>
+      <div class="tab-pane fade" id="people">
+        <form id="enrol" class="panel">
+          <h2>Add a person</h2>
+          <input id="name" class="form-control" placeholder="Their name" required>
+          <input id="photos" class="form-control" type="file" accept="image/*" multiple>
+          <div class="flex gap-2 flex-wrap"><button type="submit" class="solid">Add photos</button><button type="button" id="snap" class="ghost">Use webcam snapshot</button></div>
+          <small>Add 5 or more clear photos with different angles and lighting.</small>
+        </form>
+        <ul id="list"></ul>
+      </div>
+    </div>
+    <aside class="col-lg-4">
+      <div class="panel">
+        <h2>Who is here</h2>
+        <ul id="found"><li>No faces yet.</li></ul>
+        <label for="every">Run the model every <b id="everyText">3</b> frames</label>
+        <input id="every" type="range" min="2" max="4" value="3" class="w-full">
+        <div id="speed"></div>
+      </div>
+    </aside>
+  </div>
+</main>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
