@@ -1,0 +1,10 @@
+{
+  "method": "centroid",
+  "gallery_identities": 49,
+  "known_queries": 176,
+  "unknown_queries": 737,
+  "known_accuracy": 0.5113636363636364,
+  "unknown_recall": 0.7815468113975577,
+  "overall_accuracy": 0.7294633077765608,
+  "unknown_limit_selected_on_validation": 0.7200000000000004
+}

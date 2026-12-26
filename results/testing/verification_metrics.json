@@ -1,0 +1,9 @@
+{
+  "threshold": 1.0248422622680664,
+  "threshold_source": "validation checkpoint",
+  "accuracy": 0.9031666666666667,
+  "balanced_accuracy": 0.9031666666666667,
+  "roc_auc": 0.9684792222222223,
+  "same_person_pairs": 3000,
+  "different_person_pairs": 3000
+}
