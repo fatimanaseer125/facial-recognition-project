@@ -245,3 +245,6 @@ data/*
 *.log
 .DS_Store
 Thumbs.db
+
+# Local face embeddings; keep out of GitHub
+models/face_gallery.json
